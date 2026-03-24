@@ -303,12 +303,38 @@
   .pesq-titulo .match { background: var(--accent); color: #fff; border-radius: 3px; padding: 0 2px; }
   .pesq-badges { display: flex; gap: 3px; flex-wrap: wrap; flex-shrink: 0; }
 
-  /* Popup */
-  .popup-overlay {
-    display: none; position: fixed; bottom: 14px; right: 14px;
-    z-index: 9999; width: 300px;
+  /* Datetime input na entrada */
+  .linha-datetime {
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
   }
-  .popup-overlay.show { display: block; animation: slideUp .2s ease; }
+  .linha-datetime label { font-size: .8rem; color: var(--fg2); white-space: nowrap; }
+  .inp-datetime {
+    background: var(--entrada-bg); border: none; border-radius: 7px;
+    padding: 6px 10px; font-family: 'Syne', sans-serif; font-size: .82rem;
+    color: var(--fg); outline: none; cursor: pointer;
+    color-scheme: dark;
+  }
+  .inp-datetime:focus { outline: 2px solid var(--accent); }
+  .btn-clear-dt {
+    background: none; border: none; color: var(--fg2); cursor: pointer;
+    font-size: .78rem; padding: 0 4px; transition: color .12s;
+  }
+  .btn-clear-dt:hover { color: var(--accent2); }
+
+  /* Badge de notificação agendada no card */
+  .badge-agendada { background: #1a6b5e; color: #7ef0d8; }
+
+  /* Popups empilhados */
+  .popup-stack {
+    position: fixed; bottom: 14px; right: 14px;
+    z-index: 9999; width: 300px;
+    display: flex; flex-direction: column; gap: 8px;
+    pointer-events: none;
+  }
+  .popup-item {
+    pointer-events: all;
+    animation: slideUp .2s ease;
+  }
   @keyframes slideUp {
     from { transform: translateY(16px); opacity: 0; }
     to   { transform: translateY(0);    opacity: 1; }
@@ -318,6 +344,7 @@
     border-radius: 12px; padding: 13px 15px;
     box-shadow: 0 8px 28px rgba(0,0,0,.55);
   }
+  .popup-inner.tipo-agendada { border-color: #4caf82; }
   .popup-titulo { font-weight: 700; font-size: .92rem; margin-bottom: 3px; }
   .popup-body   { font-size: .82rem; color: var(--fg2); margin-bottom: 2px; }
   .popup-urgente{ font-size: .78rem; color: var(--fg-warn); font-style: italic; margin-bottom: 9px; }
@@ -327,6 +354,8 @@
     cursor: pointer; float: right;
   }
   .popup-ok:hover { background: #6a5ae0; }
+  .popup-ok.ok-agendada { background: var(--fg-ok); }
+  .popup-ok.ok-agendada:hover { background: #3a9e6a; }
 
   .vazio { text-align: center; color: var(--fg2); font-size: .88rem; padding: 36px 0; }
 
@@ -429,6 +458,11 @@
         <input id="inp-tarefa" type="text" placeholder="Nova tarefa…" autocomplete="off">
         <button class="btn-add" onclick="adicionarTarefa()">Adicionar</button>
       </div>
+      <div class="linha-datetime">
+        <label>🔔 Notif. agendada:</label>
+        <input id="inp-agendada" type="datetime-local" class="inp-datetime">
+        <button class="btn-clear-dt" onclick="document.getElementById('inp-agendada').value=''" title="Limpar">✕</button>
+      </div>
       <div class="radio-row">
         <label>Repetir:</label>
         <label class="radio-opt"><input type="radio" name="rep" value="Sem repetição" checked><span class="rep-sem">Sem repetição</span></label>
@@ -478,7 +512,7 @@
 
       <!-- Seção Notificações -->
       <div class="opcoes-secao">
-        <div class="opcoes-secao-titulo">🔔 Notificações</div>
+        <div class="opcoes-secao-titulo">🔔 Notificação Cíclica</div>
         <div class="opcoes-notif-wrap">
           <span>Status:</span>
           <button id="btn-toggle-notif" class="btn-toggle on" onclick="toggleNotif()">● Ligadas</button>
@@ -520,16 +554,8 @@
 
 </div>
 
-<!-- Popup -->
-<div id="popup" class="popup-overlay">
-  <div class="popup-inner">
-    <div class="popup-titulo">⏰ Lembrete de Tarefas</div>
-    <div id="popup-body"    class="popup-body"></div>
-    <div id="popup-urgente" class="popup-urgente"></div>
-    <button class="popup-ok" onclick="fecharPopup()">OK</button>
-    <div style="clear:both"></div>
-  </div>
-</div>
+<!-- Popup stack (máx 2) -->
+<div id="popup-stack" class="popup-stack"></div>
 
 <script>
 const DIAS_HIST  = 30;
@@ -538,7 +564,9 @@ const ICONES_LOG     = { Criada:['🕐','log-norm'], Concluída:['✅','log-ok']
 const ICONES_LOG_SUB = { 'Sub criada':['🕐','log-norm'], 'Sub concluída':['✅','log-ok'], 'Sub reaberta':['↩','log-warn'], 'Sub removida':['🗑','log-warn'] };
 
 let tarefas=[], historico=[], cfg={ notificacoes_ligadas:true, intervalo_minutos:30 };
-let popupAberto=false, proxNotif=0;
+let proxNotif=0;
+// Controle dos popups (máx 2): ciclicoAberto, agendadaAberta
+let popupCiclico=false, popupAgendada=false;
 
 /* ── Persistência ─────────────────────────────── */
 function carregarDados(){
@@ -554,6 +582,7 @@ function carregarDados(){
       if(!t.prioridade) t.prioridade='Média';
       if(!t.log) t.log=[{evento:'Criada',quando:t.criado_em}];
       if(!t.subtarefas) t.subtarefas=[];
+      if(t.notif_agendada===undefined) t.notif_agendada='';
       t.subtarefas.forEach(st=>{ if(!st.log) st.log=[{evento:'Sub criada',quando:t.criado_em||agora()}]; if(!st.criado_em) st.criado_em=t.criado_em||agora(); });
     });
     historico=purgarHist(historico);
@@ -605,7 +634,7 @@ function verificarRepeticoes(){
   });
   if(novas.length){ tarefas.push(...novas); salvarDados(); }
 }
-function clonarPend(t){ const a=agora(); return{texto:t.texto,concluida:false,concluida_em:null,criado_em:a,repeticao:t.repeticao||'Sem repetição',prioridade:t.prioridade||'Média',log:[{evento:'Criada',quando:a}],subtarefas:[]}; }
+function clonarPend(t){ const a=agora(); return{texto:t.texto,concluida:false,concluida_em:null,criado_em:a,repeticao:t.repeticao||'Sem repetição',prioridade:t.prioridade||'Média',log:[{evento:'Criada',quando:a}],subtarefas:[],notif_agendada:'',notif_disparada:false}; }
 
 /* ── Render lista ─────────────────────────────── */
 function pendentes(){ return tarefas.filter(t=>!t.concluida).length; }
@@ -638,6 +667,14 @@ function mkCard(idx,t){
   const right=el('div','card-right');
   if(!t.concluida){ const b=el('span',`badge badge-${cP}`); b.textContent=prior; right.appendChild(b); }
   if(cR){ const b=el('span',`badge badge-${cR}`); b.textContent='🔁 '+rep; right.appendChild(b); }
+  if(t.notif_agendada&&!t.concluida){
+    const b=el('span','badge badge-agendada');
+    const dt=new Date(t.notif_agendada);
+    const p=n=>String(n).padStart(2,'0');
+    b.textContent=`🔔 ${p(dt.getDate())}/${p(dt.getMonth()+1)} ${p(dt.getHours())}:${p(dt.getMinutes())}`;
+    b.title='Notificação agendada';
+    right.appendChild(b);
+  }
   const del=el('button','btn-del'); del.textContent='✕'; del.onclick=()=>removerTarefa(idx);
   right.append(del);
   topo.append(chk,txt,right);
@@ -742,9 +779,11 @@ function adicionarTarefa(){
   const a=agora();
   const rep=document.querySelector('input[name="rep"]:checked')?.value||'Sem repetição';
   const pri=document.querySelector('input[name="pri"]:checked')?.value||'Média';
-  tarefas.push({texto:txt,concluida:false,concluida_em:null,criado_em:a,repeticao:rep,prioridade:pri,log:[{evento:'Criada',quando:a}],subtarefas:[]});
+  const dtVal=document.getElementById('inp-agendada').value; // formato "YYYY-MM-DDTHH:mm"
+  tarefas.push({texto:txt,concluida:false,concluida_em:null,criado_em:a,repeticao:rep,prioridade:pri,log:[{evento:'Criada',quando:a}],subtarefas:[],notif_agendada:dtVal||''});
   salvarDados();
   document.getElementById('inp-tarefa').value='';
+  document.getElementById('inp-agendada').value='';
   document.querySelector('input[name="rep"][value="Sem repetição"]').checked=true;
   document.querySelector('input[name="pri"][value="Média"]').checked=true;
   renderLista();
@@ -963,19 +1002,57 @@ function atualizarCd(){
   const elPnO=document.getElementById('prox-notif-opcoes');
   if(!cfg.notificacoes_ligadas||pendentes()===0){ if(elPn) elPn.textContent=''; if(elPnO) elPnO.textContent=''; return; }
   const rest=Math.max(0,Math.floor((proxNotif-Date.now())/1000));
-  const txt=`⏰ Próximo aviso: ${String(Math.floor(rest/60)).padStart(2,'0')}:${String(rest%60).padStart(2,'0')}`;
+  const txt=`⏰ Próx. cíclica: ${String(Math.floor(rest/60)).padStart(2,'0')}:${String(rest%60).padStart(2,'0')}`;
   if(elPn) elPn.textContent=txt;
   if(elPnO) elPnO.textContent=txt;
 }
-function mostrarPopup(p,urgente){
-  if(popupAberto) return; popupAberto=true;
-  document.getElementById('popup-body').textContent=`Você tem ${p} tarefa(s) pendente(s)!`;
-  const u=urgente?(urgente.length>38?urgente.slice(0,38)+'…':urgente):'';
-  document.getElementById('popup-urgente').textContent=u?`📌 ${u}`:'';
-  document.getElementById('popup').classList.add('show');
-  if(Notification.permission==='granted') new Notification('⏰ Lembrete de Tarefas',{body:`Você tem ${p} tarefa(s) pendente(s)!`+(u?`\n📌 ${u}`:'')});
+
+/* ── Sistema de popups empilhados (máx 2) ──── */
+function stackCount(){ return document.getElementById('popup-stack').children.length; }
+
+function mostrarPopupCiclico(p,urgente){
+  if(popupCiclico) return;
+  if(stackCount()>=2) return;
+  popupCiclico=true;
+  const stack=document.getElementById('popup-stack');
+  const item=el('div','popup-item');
+  const inner=el('div','popup-inner');
+  const titulo=el('div','popup-titulo'); titulo.textContent='⏰ Lembrete de Tarefas';
+  const body=el('div','popup-body'); body.textContent=`Você tem ${p} tarefa(s) pendente(s)!`;
+  const urg=urgente?(urgente.length>38?urgente.slice(0,38)+'…':urgente):'';
+  const urgEl=el('div','popup-urgente'); urgEl.textContent=urg?`📌 ${urg}`:'';
+  const ok=el('button','popup-ok'); ok.textContent='OK';
+  ok.onclick=()=>{ stack.removeChild(item); popupCiclico=false; };
+  const clr=el('div'); clr.style.clear='both';
+  inner.append(titulo,body,urgEl,ok,clr);
+  item.appendChild(inner);
+  stack.appendChild(item);
+  if(Notification.permission==='granted') new Notification('⏰ Lembrete de Tarefas',{body:`Você tem ${p} tarefa(s) pendente(s)!`+(urg?`\n📌 ${urg}`:'')});
 }
-function fecharPopup(){ document.getElementById('popup').classList.remove('show'); popupAberto=false; }
+
+function mostrarPopupAgendada(tarefa){
+  if(popupAgendada) return;
+  if(stackCount()>=2) return;
+  popupAgendada=true;
+  const stack=document.getElementById('popup-stack');
+  const item=el('div','popup-item');
+  const inner=el('div','popup-inner tipo-agendada');
+  const titulo=el('div','popup-titulo'); titulo.textContent='🔔 Notificação Agendada';
+  const body=el('div','popup-body'); body.textContent='Hora de verificar esta tarefa:';
+  const urgEl=el('div','popup-urgente');
+  const txt=tarefa.length>48?tarefa.slice(0,48)+'…':tarefa;
+  urgEl.textContent=`📌 ${txt}`;
+  const ok=el('button','popup-ok ok-agendada'); ok.textContent='OK';
+  ok.onclick=()=>{ stack.removeChild(item); popupAgendada=false; };
+  const clr=el('div'); clr.style.clear='both';
+  inner.append(titulo,body,urgEl,ok,clr);
+  item.appendChild(inner);
+  stack.appendChild(item);
+  if(Notification.permission==='granted') new Notification('🔔 Notificação Agendada',{body:`📌 ${tarefa}`});
+}
+
+// Compatibilidade — não usada diretamente, mas preservada
+function fecharPopup(){}
 
 /* ── Export / Import JSON ─────────────────────── */
 function exportarJSON(){
@@ -1031,15 +1108,26 @@ document.getElementById('inp-pesquisa').addEventListener('keydown',e=>{ if(e.key
   proxNotif=Date.now()+cfg.intervalo_minutos*60000;
   setInterval(atualizarCd,1000);
   setInterval(()=>{
-    if(!cfg.notificacoes_ligadas) return;
-    if(Date.now()>=proxNotif){
-      proxNotif=Date.now()+cfg.intervalo_minutos*60000;
+    const agora_ms=Date.now();
+    // ── Notificação cíclica ──
+    if(cfg.notificacoes_ligadas && agora_ms>=proxNotif){
+      proxNotif=agora_ms+cfg.intervalo_minutos*60000;
       const p=pendentes();
       if(p>0){
         const urg=tarefas.filter(t=>!t.concluida).sort((a,b)=>(PRIOR_ORD[a.prioridade||'Média']??1)-(PRIOR_ORD[b.prioridade||'Média']??1));
-        mostrarPopup(p,urg[0]?.texto||null);
+        mostrarPopupCiclico(p,urg[0]?.texto||null);
       }
     }
+    // ── Notificações agendadas ──
+    tarefas.forEach(t=>{
+      if(t.concluida||!t.notif_agendada||t.notif_disparada) return;
+      const dtAlvo=new Date(t.notif_agendada).getTime();
+      if(agora_ms>=dtAlvo){
+        t.notif_disparada=true; // marca para não disparar de novo
+        salvarDados();
+        mostrarPopupAgendada(t.texto);
+      }
+    });
   },1000);
   if('Notification'in window&&Notification.permission==='default') Notification.requestPermission();
 })();
